@@ -98,6 +98,8 @@
   .upload-zone input:focus-visible { outline: 2px solid var(--gold); }
   @media (max-width: 640px) { header.bar .inner { flex-wrap: wrap; } }
   @media (max-width: 640px) { dl.details { grid-template-columns: 1fr; } .row2 { grid-template-columns: 1fr; } .hide-sm { display: none; } }
+.reprint-btn{margin-left:8px;padding:3px 10px;font-size:12px;font-weight:700;border:1.5px solid var(--maroon);background:#fff;color:var(--maroon);border-radius:7px;cursor:pointer;white-space:nowrap;vertical-align:middle}
+  .reprint-btn:hover{background:var(--maroon);color:#fff}.reprint-btn:disabled{opacity:.6;cursor:wait}
 </style>
 </head>
 <body>
@@ -452,7 +454,7 @@
       tbody.innerHTML = whRows.length ? whRows.map((r, i) => `
         <tr data-i="${i}">
           <td class="mono">${esc(r.tracking_number)}</td>
-          <td>${esc(r.buyer_name)}${(r.buyer_phone || r.buyer_email) ? `<div class="phone">${r.buyer_phone ? '📞 ' + esc(r.buyer_phone) : ''}${r.buyer_phone && r.buyer_email ? ' · ' : ''}${r.buyer_email ? '✉ ' + esc(r.buyer_email) : ''}</div>` : ''}</td>
+          <td>${esc(r.buyer_name)} ${(session.role === 'accounting' && r.processed) ? `<button type="button" class="reprint-btn" data-tn="${esc(r.tracking_number)}" title="Print this customer's invoice again">Re-print invoice</button>` : ''}${(r.buyer_phone || r.buyer_email) ? `<div class="phone">${r.buyer_phone ? '📞 ' + esc(r.buyer_phone) : ''}${r.buyer_phone && r.buyer_email ? ' · ' : ''}${r.buyer_email ? '✉ ' + esc(r.buyer_email) : ''}</div>` : ''}</td>
           <td>${fmtDate(r.date_of_arrival)}</td>
           <td>${fmtDate(r.date_paid)}</td>
           <td class="desc hide-sm">${esc((r.description || '').slice(0, 90))}${(r.description || '').length > 90 ? '…' : ''}</td>
@@ -482,7 +484,7 @@
       tbody.innerHTML = acRows.length ? acRows.map((r, i) => `
         <tr data-i="${i}">
           <td class="mono">${esc(r.tracking_number)}</td>
-          <td>${esc(r.buyer_name)}${(r.buyer_phone || r.buyer_email) ? `<div class="phone">${r.buyer_phone ? '📞 ' + esc(r.buyer_phone) : ''}${r.buyer_phone && r.buyer_email ? ' · ' : ''}${r.buyer_email ? '✉ ' + esc(r.buyer_email) : ''}</div>` : ''}</td>
+          <td>${esc(r.buyer_name)} ${(session.role === 'accounting' && r.processed) ? `<button type="button" class="reprint-btn" data-tn="${esc(r.tracking_number)}" title="Print this customer's invoice again">Re-print invoice</button>` : ''}${(r.buyer_phone || r.buyer_email) ? `<div class="phone">${r.buyer_phone ? '📞 ' + esc(r.buyer_phone) : ''}${r.buyer_phone && r.buyer_email ? ' · ' : ''}${r.buyer_email ? '✉ ' + esc(r.buyer_email) : ''}</div>` : ''}</td>
           <td>${fmtDate(r.date_of_arrival)}</td>
           <td class="num">${r.processed ? money(r.total_due) : '—'}</td>
           <td>${badge(r.paid, r.processed)}</td>
@@ -636,21 +638,33 @@
   });
 
   $('print-btn2').addEventListener('click', () => $('print-btn').click());
+  // Prints the customer invoice for one tracking number (used by the Print Invoice button and the Re-print invoice buttons in the lists)
+  async function printInvoice(tracking, msgEl) {
+    const res = await api('/portal/accounting/invoice-pdf/' + encodeURIComponent(tracking));
+    const url = URL.createObjectURL(await res.blob());
+    const frame = document.createElement('iframe');
+    frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+    frame.src = url;
+    frame.onload = () => { try { frame.contentWindow.focus(); frame.contentWindow.print(); } catch (e) { window.open(url, '_blank'); } };
+    document.body.appendChild(frame);
+    setTimeout(() => { frame.remove(); URL.revokeObjectURL(url); }, 60000);
+  }
   $('print-btn').addEventListener('click', async () => {
     if (!current) return;
     const btn = $('print-btn'); btn.disabled = true; hide($('detail-msg'));
-    try {
-      const res = await api('/portal/accounting/invoice-pdf/' + encodeURIComponent(current.tracking_number));
-      const url = URL.createObjectURL(await res.blob());
-      const frame = document.createElement('iframe');
-      frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
-      frame.src = url;
-      frame.onload = () => { try { frame.contentWindow.focus(); frame.contentWindow.print(); } catch (e) { window.open(url, '_blank'); } };
-      document.body.appendChild(frame);
-      setTimeout(() => { frame.remove(); URL.revokeObjectURL(url); }, 60000);
-    } catch (err) { show($('detail-msg'), err.message); }
+    try { await printInvoice(current.tracking_number); }
+    catch (err) { show($('detail-msg'), err.message); }
     finally { btn.disabled = false; }
   });
+  // "Re-print invoice" next to the customer name (Customer Payments + Package Lookup lists)
+  document.addEventListener('click', async (e) => {
+    const b = e.target.closest('.reprint-btn'); if (!b) return;
+    e.stopPropagation(); e.preventDefault();
+    const label = b.textContent; b.disabled = true; b.textContent = 'Preparing…';
+    try { await printInvoice(b.dataset.tn); }
+    catch (err) { alert('Could not print this invoice: ' + err.message); }
+    finally { b.disabled = false; b.textContent = label; }
+  }, true);
 
   $('ac-filter').addEventListener('change', acSearch);
   $('ac-date').addEventListener('change', acSearch);
